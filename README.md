@@ -34,6 +34,28 @@ H[t] = SHA256( canonical(payload) || "|" || H[t-1] )
 payload is a string, so the serialization is byte-for-byte reproducible in
 any language. The genesis hash is `SHA256("koryu-attestation/v1")`.
 
+### Sealed positions (since 2026-12-01)
+
+What the strategy holds right now is a subscriber view on koryu.io, so the
+daily payload no longer names an open position. Each open position is
+committed as a hash:
+
+```
+commit = SHA256( canonical({sleeve, sym, entryPx, amountUsd, nonce}) )
+```
+
+The day's payload lists those hashes under `positionCommits`. A position
+keeps the same hash for as long as it is open. Once the coin has left the
+book, the opening (the five fields) is published as
+`positions/<commit>.json` with the first and last day it was committed.
+`python verify.py --position <commit>` recomputes the hash and checks it
+appears in every revealed payload across those days.
+
+So the proof is the same as before, with a delay: the position was fixed,
+and timestamped, on the day it was opened, and it cannot be changed or
+dropped afterwards. It is shown only after it closes. The number of open
+positions and how long each has been open are visible from the hashes.
+
 ### Payload contents
 
 - `date`, `board` (the slimmed daily board), `dial` (the regime dial's
@@ -44,13 +66,16 @@ any language. The genesis hash is `SHA256("koryu-attestation/v1")`.
   earlier payloads never carried the field and verify unchanged;
   `verify.py` hashes the revealed payload verbatim either way.
 - `shortboard` — since 2026-07-22: the SHORT board, the bear-side mirror of
-  `board` (same measured columns) plus the frozen BEAR score, the
-  perp-`shortable` flag, and `held` — which coins the v2.0 shadow is actually
-  short at this snapshot.
-- `positions` — since 2026-07-22: what the v2.0 shadow HOLDS at this
-  snapshot, both sleeves (`long`, `short`), each entry as symbol + entry
-  price + dollar amount. Only the held position is committed; its running
-  mark-to-market return is an outcome and stays out.
+  `board` (same measured columns) plus the frozen BEAR score and the
+  perp-`shortable` flag. Through 2026-11-30 each row also carried `held`
+  (which coins the strategy was short at that snapshot).
+- `positions` — 2026-07-22 through 2026-11-30: what the strategy HELD at
+  the snapshot, both sleeves (`long`, `short`), each entry as symbol + entry
+  price + dollar amount. Its running mark-to-market return is an outcome and
+  stayed out.
+- `positionCommits` — since 2026-12-01, replacing `positions` and `held`:
+  one hash per open position, per sleeve, sorted. See "Sealed positions"
+  below.
 
   Both joined the payload the same day and are additive on the same terms as
   `picks`: a day missing either hashes exactly as it did before the field

@@ -3,12 +3,17 @@
 
 Usage:
     python verify.py YYYY-MM-DD
+    python verify.py --position <commit>
 
 Reads reveals/<date>.json (the revealed payload: the board + dial Koryu
 published) and chain/<date>.json (the commitment Koryu published and
 timestamped that day), recomputes the chained hash, and checks they match.
 Standard library only, so anyone can audit the record without trusting Koryu
 or installing anything.
+
+The second form checks a closed position (positions/<commit>.json): that the
+published opening hashes to its commitment, and that the commitment sits in
+the revealed payload of every day from first_date to last_date.
 
 To also verify the timestamp, install the OpenTimestamps client and run:
     ots verify chain/<date>.json.ots
@@ -61,7 +66,48 @@ def verify_day(date: str) -> bool:
     return ok
 
 
+def verify_position(commit: str) -> bool:
+    """A closed position. Open positions are committed as a hash only:
+    commit = SHA256( canonical({sleeve, sym, entryPx, amountUsd, nonce}) ).
+    The opening is published here once the position has closed."""
+    rec = json.loads((ROOT / "positions" / f"{commit}.json").read_text("utf-8"))
+    opening = rec["opening"]
+    recomputed = hashlib.sha256(canonical(opening)).hexdigest()
+    ok = recomputed == rec["commit"] == commit
+    print(f"position     {opening['sleeve']} {opening['sym']} "
+          f"entry {opening['entryPx']} amount {opening['amountUsd']}")
+    print(f"commit       {commit}")
+    print(f"recomputed   {recomputed}")
+    found = missing = pending = 0
+    for p in sorted((ROOT / "chain").glob("*.json")):
+        date = p.stem
+        if date == "example" or not rec["first_date"] <= date <= rec["last_date"]:
+            continue
+        rf = ROOT / "reveals" / f"{date}.json"
+        if not rf.exists():
+            pending += 1            # committed, not revealed yet
+            continue
+        commits = json.loads(rf.read_text("utf-8"))["payload"].get(
+            "positionCommits", {}).get(opening["sleeve"], [])
+        if commit in commits:
+            found += 1
+        else:
+            missing += 1
+            print(f"NOT IN       {date}")
+    print(f"days         {rec['first_date']} to {rec['last_date']}: "
+          f"in {found} revealed payload(s), {pending} not revealed yet")
+    ok = ok and missing == 0 and found > 0
+    print(
+        "RESULT       "
+        + ("OK - the opening matches its commitment on every revealed day"
+           if ok else "MISMATCH - the opening does not match the record")
+    )
+    return ok
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--position":
+        sys.exit(0 if verify_position(sys.argv[2]) else 1)
     if len(sys.argv) != 2:
         print(__doc__)
         print(f"genesis = {GENESIS}")
